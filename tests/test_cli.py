@@ -38,3 +38,16 @@ def test_eval_runs_at_every_quantization_setting(saved_model_path, capsys, bits,
 def test_eval_rejects_unsupported_bit_width(saved_model_path):
     with pytest.raises(SystemExit):
         main(["eval", saved_model_path, "--bits", "16"])
+
+
+def test_bench_prints_a_table_and_curve_for_every_level(saved_model_path, capsys):
+    code = main(["bench", saved_model_path, "--batch-size", "16"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "fp32" in out
+    assert "INT8/tensor" in out
+    assert "INT8/channel" in out
+    assert "INT4/tensor" in out
+    assert "INT4/channel" in out
+    assert "cost/1k tok" in out
+    assert "#" in out or "acc=" in out

@@ -1,15 +1,16 @@
 """Command-line entry point for quantlab.
 
 Wires up training and evaluation of the tiny transformer, including
-evaluating accuracy under INT8/INT4 weight quantization via ``eval --bits``.
-Memory/cost benchmarking and the comparison table/ASCII curve land in later
-milestones and will add subcommands here.
+evaluating accuracy under INT8/INT4 weight quantization via ``eval --bits``,
+and ``bench``, which runs that evaluation across every quantization level
+and prints a memory/cost/accuracy table and ASCII curve.
 """
 from __future__ import annotations
 
 import argparse
 import sys
 
+from .benchmark import DEFAULT_LEVELS, format_ascii_curve, format_table, run_benchmark
 from .data import DEFAULT_SEQ_LEN, DEFAULT_VOCAB_SIZE
 from .model import TinyTransformer
 from .provider import NumpyTransformerProvider, QuantizedTransformerProvider
@@ -75,6 +76,17 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bench(args: argparse.Namespace) -> int:
+    model = TinyTransformer.load(args.model_path)
+    results = run_benchmark(
+        model, levels=DEFAULT_LEVELS, seed=args.seed, batch_size=args.batch_size
+    )
+    print(format_table(results))
+    print()
+    print(format_ascii_curve(results))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="quantlab", description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -100,6 +112,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="one scale per tensor, or one scale per output channel",
     )
     eval_parser.set_defaults(func=cmd_eval)
+
+    bench_parser = subparsers.add_parser(
+        "bench", help="benchmark accuracy, memory footprint, and inferred cost across quantization levels"
+    )
+    bench_parser.add_argument("model_path", type=str)
+    bench_parser.add_argument("--seed", type=int, default=12345)
+    bench_parser.add_argument("--batch-size", type=int, default=256)
+    bench_parser.set_defaults(func=cmd_bench)
 
     return parser
 

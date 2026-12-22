@@ -7,9 +7,10 @@ table and ASCII curve of the tradeoff. Built for engineers who need to
 explain, not just quote, why a model was quantized to a given level.
 
 This is being built in milestones. So far: the tiny transformer and a toy
-task to score it on, plus from-scratch symmetric INT8/INT4 weight
-quantization. The memory-footprint/serving-cost table and ASCII curve land
-in a later milestone.
+task to score it on, from-scratch symmetric INT8/INT4 weight quantization,
+and a benchmark harness that runs accuracy, memory footprint, and inferred
+serving cost across every quantization level and prints a table and ASCII
+curve of the tradeoff.
 
 ## Install
 
@@ -52,6 +53,24 @@ the whole weight matrix). Weights are quantized then immediately
 dequantized before the forward pass, so the printed accuracy is exactly what
 that bit width and granularity would cost in practice.
 
+Benchmark accuracy, memory footprint, and inferred serving cost across every
+quantization level in one pass:
+
+```bash
+quantlab bench model.npz
+```
+
+This prints a table (`fp32`, `INT8/tensor`, `INT8/channel`, `INT4/tensor`,
+`INT4/channel`) with accuracy, packed memory footprint in KB, and cost per
+1k tokens relative to the `fp32` baseline, followed by an ASCII bar per
+level so the accuracy-vs-cost tradeoff is visible without reading numbers
+column by column. Memory is the actual packed size of the quantized integer
+codes plus their scales (`quantlab/quantize.py:QuantizedTensor.nbytes`);
+cost is modeled as proportional to that memory footprint, since this
+model's forward pass is memory-bandwidth-bound (streaming small weight
+matrices dominates over the FLOPs), not measured wall-clock latency --
+`quantlab/benchmark.py` documents the assumption inline.
+
 Both commands also work without installing, via `python -m quantlab train ...`.
 
 Key training flags: `--vocab-size`, `--seq-len`, `--d-model`, `--n-heads`,
@@ -71,13 +90,20 @@ already in place:
   `TinyTransformer`, quantizes its weight matrices, and serves the same
   `ModelProvider.predict_logits` contract as the full-precision provider, so
   `quantlab eval --bits {8,4} --granularity {tensor,channel}` scores accuracy
-  under each setting with no other code changing.
+  under each setting with no other code changing. `quantlab/benchmark.py:run_benchmark`
+  sweeps every bit width and granularity in one pass and reports accuracy
+  alongside packed memory footprint, surfaced by `quantlab bench`.
 - **Inference optimization — KV cache, batching, speculative decoding**: not
   yet implemented; planned for later milestones now that there is a serving
   loop (`predict_logits`) to optimize.
 - **Cost optimization — caching, model routing, prompt compression,
-  budgets**: not yet implemented; these apply once the CLI is benchmarking
-  serving cost across quantization levels, which is a later milestone.
+  budgets**: partially demonstrated. `quantlab/benchmark.py` models serving
+  cost per 1k tokens as proportional to memory footprint (a
+  memory-bandwidth-bound proxy, documented inline) and reports it alongside
+  accuracy via `quantlab bench`, so a quantization level is chosen by its
+  cost/accuracy tradeoff rather than quoted in the abstract. Caching, model
+  routing, prompt compression, and budgets are not yet implemented and are
+  planned for later milestones.
 
 The model underneath: a full from-scratch numpy transformer
 (`quantlab/model.py:TinyTransformer`) with its own manually-derived forward
