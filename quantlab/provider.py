@@ -9,11 +9,13 @@ full trained model.
 """
 from __future__ import annotations
 
+import copy
 from abc import ABC, abstractmethod
 
 import numpy as np
 
 from .model import TinyTransformer
+from .quantize import dequantize_params, quantize_params
 
 
 class ModelProvider(ABC):
@@ -34,6 +36,33 @@ class NumpyTransformerProvider(ModelProvider):
 
     def __init__(self, model: TinyTransformer):
         self.model = model
+
+    @property
+    def vocab_size(self) -> int:
+        return self.model.vocab_size
+
+    def predict_logits(self, token_ids: np.ndarray) -> np.ndarray:
+        logits, _cache = self.model.forward(token_ids)
+        return logits
+
+
+class QuantizedTransformerProvider(ModelProvider):
+    """Serves a TinyTransformer whose weights have been quantized then
+    immediately dequantized back to float, simulating INT8/INT4 weight-only
+    quantization's effect on accuracy without a real integer matmul kernel.
+
+    ``self.quantized_params`` keeps the actual ``QuantizedTensor`` codes and
+    scales (not just the dequantized floats used for the forward pass), so
+    callers can measure packed memory footprint via
+    ``QuantizedTensor.nbytes``.
+    """
+
+    def __init__(self, model: TinyTransformer, bits: int, per_channel: bool = False):
+        self.bits = bits
+        self.per_channel = per_channel
+        self.quantized_params = quantize_params(model.params, bits=bits, per_channel=per_channel)
+        self.model = copy.copy(model)
+        self.model.params = dequantize_params(self.quantized_params)
 
     @property
     def vocab_size(self) -> int:

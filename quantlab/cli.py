@@ -1,8 +1,9 @@
 """Command-line entry point for quantlab.
 
-Milestone 1 wires up training and evaluation of the full-precision tiny
-transformer. Quantization, memory/cost benchmarking, and the comparison
-table/ASCII curve land in later milestones and will add subcommands here.
+Wires up training and evaluation of the tiny transformer, including
+evaluating accuracy under INT8/INT4 weight quantization via ``eval --bits``.
+Memory/cost benchmarking and the comparison table/ASCII curve land in later
+milestones and will add subcommands here.
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import sys
 
 from .data import DEFAULT_SEQ_LEN, DEFAULT_VOCAB_SIZE
 from .model import TinyTransformer
-from .provider import NumpyTransformerProvider
+from .provider import NumpyTransformerProvider, QuantizedTransformerProvider
 from .train import evaluate_accuracy, train
 
 
@@ -53,7 +54,12 @@ def cmd_train(args: argparse.Namespace) -> int:
 
 def cmd_eval(args: argparse.Namespace) -> int:
     model = TinyTransformer.load(args.model_path)
-    provider = NumpyTransformerProvider(model)
+    if args.bits == 32:
+        provider = NumpyTransformerProvider(model)
+    else:
+        provider = QuantizedTransformerProvider(
+            model, bits=args.bits, per_channel=(args.granularity == "channel")
+        )
     accuracy = evaluate_accuracy(
         provider,
         seed=args.seed,
@@ -61,6 +67,10 @@ def cmd_eval(args: argparse.Namespace) -> int:
         seq_len=model.seq_len,
         vocab_size=model.vocab_size,
     )
+    if args.bits == 32:
+        print("precision: fp32 (no quantization)")
+    else:
+        print(f"precision: INT{args.bits}, per-{args.granularity} scales")
     print(f"held-out next-token accuracy: {accuracy:.4f}")
     return 0
 
@@ -81,6 +91,14 @@ def build_parser() -> argparse.ArgumentParser:
     eval_parser.add_argument("model_path", type=str)
     eval_parser.add_argument("--seed", type=int, default=12345)
     eval_parser.add_argument("--batch-size", type=int, default=256)
+    eval_parser.add_argument(
+        "--bits", type=int, choices=(32, 8, 4), default=32,
+        help="weight precision to evaluate at; 32 skips quantization",
+    )
+    eval_parser.add_argument(
+        "--granularity", type=str, choices=("tensor", "channel"), default="channel",
+        help="one scale per tensor, or one scale per output channel",
+    )
     eval_parser.set_defaults(func=cmd_eval)
 
     return parser

@@ -6,9 +6,10 @@ footprint, and inferred serving cost across quantization levels, printing a
 table and ASCII curve of the tradeoff. Built for engineers who need to
 explain, not just quote, why a model was quantized to a given level.
 
-This is being built in milestones. The current milestone implements the
-tiny transformer itself and a toy task to score it on — quantization and
-benchmarking land in later milestones.
+This is being built in milestones. So far: the tiny transformer and a toy
+task to score it on, plus from-scratch symmetric INT8/INT4 weight
+quantization. The memory-footprint/serving-cost table and ASCII curve land
+in a later milestone.
 
 ## Install
 
@@ -38,6 +39,19 @@ Score a saved model's held-out next-token accuracy:
 quantlab eval model.npz
 ```
 
+Score accuracy under simulated INT8 or INT4 weight quantization instead:
+
+```bash
+quantlab eval model.npz --bits 8 --granularity channel
+quantlab eval model.npz --bits 4 --granularity tensor
+```
+
+`--bits` is `32` (default, full precision), `8`, or `4`. `--granularity` is
+`channel` (default, one scale per output channel) or `tensor` (one scale for
+the whole weight matrix). Weights are quantized then immediately
+dequantized before the forward pass, so the printed accuracy is exactly what
+that bit width and granularity would cost in practice.
+
 Both commands also work without installing, via `python -m quantlab train ...`.
 
 Key training flags: `--vocab-size`, `--seq-len`, `--d-model`, `--n-heads`,
@@ -46,31 +60,33 @@ for the full list.
 
 ## What this demonstrates
 
-This milestone lays the foundation the rest of the project builds on. Each
-skill below is either implemented now or has the seam it will plug into
+Each skill below is either implemented now or has the seam it will plug into
 already in place:
 
-- **Inference optimization — quantization**: not yet implemented. The model
-  weights live in a plain `dict` of numpy arrays
-  (`quantlab/model.py:TinyTransformer._init_params`) and are served through a
-  `ModelProvider` interface (`quantlab/provider.py:ModelProvider`), so a
-  future `QuantizedProvider` can wrap the same weights post-quantization
-  without changing any calling code.
+- **Inference optimization — quantization**: implemented from scratch in
+  `quantlab/quantize.py`. `quantize_symmetric` rounds weights onto a signed
+  symmetric integer grid, per-tensor or per-channel (`axis`-aware scale), for
+  INT8 or INT4; `dequantize` reconstructs floats from the stored codes and
+  scales. `quantlab/provider.py:QuantizedTransformerProvider` wraps a trained
+  `TinyTransformer`, quantizes its weight matrices, and serves the same
+  `ModelProvider.predict_logits` contract as the full-precision provider, so
+  `quantlab eval --bits {8,4} --granularity {tensor,channel}` scores accuracy
+  under each setting with no other code changing.
 - **Inference optimization — KV cache, batching, speculative decoding**: not
-  yet implemented; planned for later milestones once quantization is in
-  place and there is a serving loop to optimize.
+  yet implemented; planned for later milestones now that there is a serving
+  loop (`predict_logits`) to optimize.
 - **Cost optimization — caching, model routing, prompt compression,
   budgets**: not yet implemented; these apply once the CLI is benchmarking
   serving cost across quantization levels, which is a later milestone.
 
-What exists today: a full from-scratch numpy transformer
+The model underneath: a full from-scratch numpy transformer
 (`quantlab/model.py:TinyTransformer`) with its own manually-derived forward
 and backward passes for layernorm, GELU, and causal multi-head self-attention
 (`quantlab/nn.py`, `quantlab/attention.py`) — no autograd library — trained
 with a hand-written Adam optimizer (`quantlab/model.py:Adam`) on a
-deterministic toy recurrence task (`quantlab/data.py`). This gives later
-milestones a model with a real, reproducible full-precision accuracy number
-to quantize against and compare.
+deterministic toy recurrence task (`quantlab/data.py`). This gives the
+quantization comparison a real, reproducible full-precision accuracy number
+to measure degradation against.
 
 ## Status
 
