@@ -1,0 +1,96 @@
+"""Command-line entry point for quantlab.
+
+Milestone 1 wires up training and evaluation of the full-precision tiny
+transformer. Quantization, memory/cost benchmarking, and the comparison
+table/ASCII curve land in later milestones and will add subcommands here.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+from .data import DEFAULT_SEQ_LEN, DEFAULT_VOCAB_SIZE
+from .model import TinyTransformer
+from .provider import NumpyTransformerProvider
+from .train import evaluate_accuracy, train
+
+
+def _add_common_model_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--vocab-size", type=int, default=DEFAULT_VOCAB_SIZE)
+    parser.add_argument("--seq-len", type=int, default=DEFAULT_SEQ_LEN)
+    parser.add_argument("--d-model", type=int, default=32)
+    parser.add_argument("--n-heads", type=int, default=4)
+    parser.add_argument("--d-ff", type=int, default=64)
+    parser.add_argument("--seed", type=int, default=0)
+
+
+def cmd_train(args: argparse.Namespace) -> int:
+    model = TinyTransformer(
+        vocab_size=args.vocab_size,
+        seq_len=args.seq_len,
+        d_model=args.d_model,
+        n_heads=args.n_heads,
+        d_ff=args.d_ff,
+        seed=args.seed,
+    )
+    history = train(
+        model,
+        steps=args.steps,
+        batch_size=args.batch_size,
+        seq_len=args.seq_len,
+        vocab_size=args.vocab_size,
+        seed=args.seed,
+        lr=args.lr,
+    )
+    provider = NumpyTransformerProvider(model)
+    accuracy = evaluate_accuracy(provider, seq_len=args.seq_len, vocab_size=args.vocab_size)
+    print(f"final training loss: {history[-1]:.4f}")
+    print(f"held-out next-token accuracy: {accuracy:.4f}")
+    model.save(args.out)
+    print(f"saved model to {args.out}")
+    return 0
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    model = TinyTransformer.load(args.model_path)
+    provider = NumpyTransformerProvider(model)
+    accuracy = evaluate_accuracy(
+        provider,
+        seed=args.seed,
+        batch_size=args.batch_size,
+        seq_len=model.seq_len,
+        vocab_size=model.vocab_size,
+    )
+    print(f"held-out next-token accuracy: {accuracy:.4f}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="quantlab", description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    train_parser = subparsers.add_parser("train", help="train the tiny transformer on the toy task")
+    _add_common_model_args(train_parser)
+    train_parser.add_argument("--steps", type=int, default=500)
+    train_parser.add_argument("--batch-size", type=int, default=32)
+    train_parser.add_argument("--lr", type=float, default=3e-3)
+    train_parser.add_argument("--out", type=str, default="model.npz")
+    train_parser.set_defaults(func=cmd_train)
+
+    eval_parser = subparsers.add_parser("eval", help="score held-out accuracy of a saved model")
+    eval_parser.add_argument("model_path", type=str)
+    eval_parser.add_argument("--seed", type=int, default=12345)
+    eval_parser.add_argument("--batch-size", type=int, default=256)
+    eval_parser.set_defaults(func=cmd_eval)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
