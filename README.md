@@ -8,9 +8,10 @@ explain, not just quote, why a model was quantized to a given level.
 
 This is being built in milestones. So far: the tiny transformer and a toy
 task to score it on, from-scratch symmetric INT8/INT4 weight quantization,
-and a benchmark harness that runs accuracy, memory footprint, and inferred
-serving cost across every quantization level and prints a table and ASCII
-curve of the tradeoff.
+a benchmark harness that runs accuracy, memory footprint, and inferred
+serving cost across every quantization level, and a report renderer that
+turns those results into a CLI table and an ASCII accuracy-vs-compression
+curve.
 
 ## Install
 
@@ -61,15 +62,21 @@ quantlab bench model.npz
 ```
 
 This prints a table (`fp32`, `INT8/tensor`, `INT8/channel`, `INT4/tensor`,
-`INT4/channel`) with accuracy, packed memory footprint in KB, and cost per
-1k tokens relative to the `fp32` baseline, followed by an ASCII bar per
-level so the accuracy-vs-cost tradeoff is visible without reading numbers
-column by column. Memory is the actual packed size of the quantized integer
-codes plus their scales (`quantlab/quantize.py:QuantizedTensor.nbytes`);
-cost is modeled as proportional to that memory footprint, since this
-model's forward pass is memory-bandwidth-bound (streaming small weight
-matrices dominates over the FLOPs), not measured wall-clock latency --
-`quantlab/benchmark.py` documents the assumption inline.
+`INT4/channel`) with accuracy, packed memory footprint in KB, compression
+ratio relative to `fp32`, and cost per 1k tokens, followed by an ASCII
+scatter plot of accuracy (y-axis) against compression ratio (x-axis, log2
+scale so each power-of-two step gets equal space), with a lettered legend
+below mapping each plotted point back to its precision level, accuracy,
+compression ratio, and cost -- so the tradeoff curve is visible without
+reading numbers column by column. Both the table and the plot are a pure
+function of the benchmark results, so running `bench` twice against the
+same model and seed renders byte-for-byte identical output. Memory is the
+actual packed size of the quantized integer codes plus their scales
+(`quantlab/quantize.py:QuantizedTensor.nbytes`); cost is modeled as
+proportional to that memory footprint, since this model's forward pass is
+memory-bandwidth-bound (streaming small weight matrices dominates over the
+FLOPs), not measured wall-clock latency -- `quantlab/benchmark.py`
+documents the assumption inline.
 
 Both commands also work without installing, via `python -m quantlab train ...`.
 
@@ -92,7 +99,10 @@ already in place:
   `quantlab eval --bits {8,4} --granularity {tensor,channel}` scores accuracy
   under each setting with no other code changing. `quantlab/benchmark.py:run_benchmark`
   sweeps every bit width and granularity in one pass and reports accuracy
-  alongside packed memory footprint, surfaced by `quantlab bench`.
+  alongside packed memory footprint; `quantlab/benchmark.py:format_table` and
+  `format_ascii_curve` render those results as a CLI table and a
+  deterministic ASCII accuracy-vs-compression scatter plot, surfaced by
+  `quantlab bench`.
 - **Inference optimization — KV cache, batching, speculative decoding**: not
   yet implemented; planned for later milestones now that there is a serving
   loop (`predict_logits`) to optimize.

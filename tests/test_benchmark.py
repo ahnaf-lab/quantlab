@@ -54,6 +54,11 @@ def test_lower_bit_width_shrinks_memory_and_cost(tiny_model):
     # Cost is derived directly from the memory ratio.
     assert int8.cost_per_1k_tokens == pytest.approx(int8.memory_bytes / fp32.memory_bytes)
 
+    # Compression ratio is memory's inverse relative to the fp32 baseline.
+    assert fp32.compression_ratio == pytest.approx(1.0)
+    assert int8.compression_ratio == pytest.approx(fp32.memory_bytes / int8.memory_bytes)
+    assert int4.compression_ratio > int8.compression_ratio
+
 
 def test_channel_granularity_never_increases_memory_over_tensor(tiny_model):
     results = run_benchmark(tiny_model, batch_size=16)
@@ -73,19 +78,39 @@ def test_run_benchmark_accepts_a_level_subset_in_any_order(tiny_model):
 
 
 def test_format_table_lists_every_result_and_a_header():
-    results = [BenchmarkResult(32, None, 0.5, 1000, 1.0)]
+    results = [BenchmarkResult(32, None, 0.5, 1000, 1.0, 1.0)]
     table = format_table(results)
     assert "precision" in table
     assert "accuracy" in table
+    assert "compression" in table
     assert "fp32" in table
 
 
-def test_format_ascii_curve_bar_length_tracks_accuracy():
-    low = BenchmarkResult(4, "tensor", 0.1, 500, 0.5)
-    high = BenchmarkResult(32, None, 0.9, 1000, 1.0)
-    curve = format_ascii_curve([low, high], width=20)
+def test_format_ascii_curve_places_a_marker_per_result_and_a_legend():
+    low = BenchmarkResult(4, "tensor", 0.1, 500, 0.5, compression_ratio=2.0)
+    high = BenchmarkResult(32, None, 0.9, 1000, 1.0, compression_ratio=1.0)
+    curve = format_ascii_curve([low, high], width=20, height=10)
     lines = curve.splitlines()
-    assert len(lines) == 2
-    # Higher accuracy must render a longer bar of '#' characters.
-    bar_lengths = [line.count("#") for line in lines]
-    assert bar_lengths[1] > bar_lengths[0]
+    plot_lines = lines[:10]
+    # One marker (A, B, ...) plotted somewhere in the grid per result.
+    assert sum(line.count("A") for line in plot_lines) == 1
+    assert sum(line.count("B") for line in plot_lines) == 1
+    # Higher accuracy must place its marker nearer the top of the plot.
+    row_of_a = next(i for i, line in enumerate(plot_lines) if "A" in line)
+    row_of_b = next(i for i, line in enumerate(plot_lines) if "B" in line)
+    assert row_of_b < row_of_a
+    # Legend below the grid explains each marker.
+    assert "A = INT4/tensor" in curve
+    assert "B = fp32" in curve
+
+
+def test_format_ascii_curve_is_deterministic_for_fixed_results():
+    results = [
+        BenchmarkResult(32, None, 0.5, 1000, 1.0, compression_ratio=1.0),
+        BenchmarkResult(8, "channel", 0.45, 260, 0.26, compression_ratio=3.85),
+    ]
+    assert format_ascii_curve(results) == format_ascii_curve(results)
+
+
+def test_format_ascii_curve_handles_empty_results():
+    assert format_ascii_curve([]) == ""

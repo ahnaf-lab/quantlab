@@ -3,11 +3,12 @@
 Measures three things for each (bits, granularity) setting: held-out
 accuracy (``quantlab/train.py:evaluate_accuracy``), serving memory
 footprint, and inferred cost per 1k generated tokens -- then renders a
-table and an ASCII bar curve so the accuracy/memory/cost tradeoff can be
+table and an ASCII accuracy-vs-compression plot so the tradeoff can be
 read at a glance instead of quoted from a vendor datasheet.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from .model import TinyTransformer
@@ -48,6 +49,7 @@ class BenchmarkResult:
     accuracy: float
     memory_bytes: int
     cost_per_1k_tokens: float
+    compression_ratio: float = 1.0
 
     @property
     def label(self) -> str:
@@ -105,27 +107,72 @@ def run_benchmark(
             vocab_size=model.vocab_size,
         )
         cost = BASELINE_COST_PER_1K_TOKENS * (memory_bytes / baseline_memory)
-        results.append(BenchmarkResult(bits, granularity, accuracy, memory_bytes, cost))
+        compression_ratio = baseline_memory / memory_bytes
+        results.append(
+            BenchmarkResult(bits, granularity, accuracy, memory_bytes, cost, compression_ratio)
+        )
     return results
 
 
 def format_table(results: list) -> str:
-    header = f"{'precision':<14}{'accuracy':>10}{'memory (KB)':>14}{'cost/1k tok':>14}"
+    header = (
+        f"{'precision':<14}{'accuracy':>10}{'memory (KB)':>14}"
+        f"{'compression':>14}{'cost/1k tok':>14}"
+    )
     lines = [header, "-" * len(header)]
     for r in results:
         lines.append(
-            f"{r.label:<14}{r.accuracy:>10.4f}{r.memory_bytes / 1024:>14.2f}{r.cost_per_1k_tokens:>14.4f}"
+            f"{r.label:<14}{r.accuracy:>10.4f}{r.memory_bytes / 1024:>14.2f}"
+            f"{r.compression_ratio:>13.2f}x{r.cost_per_1k_tokens:>14.4f}"
         )
     return "\n".join(lines)
 
 
-def format_ascii_curve(results: list, width: int = 40) -> str:
-    """One bar per level, length proportional to accuracy, cost annotated."""
+# Markers assigned to plotted points in order, so each level in a benchmark
+# run gets a stable, distinct symbol regardless of its accuracy or
+# compression ratio (up to 10 points; DEFAULT_LEVELS has 5).
+_POINT_MARKERS = "ABCDEFGHIJ"
+
+
+def format_ascii_curve(results: list, width: int = 50, height: int = 12) -> str:
+    """Plot accuracy (y-axis) against compression ratio (x-axis) as an ASCII
+    scatter plot, one marker per result, with a legend mapping each marker
+    back to its precision level, accuracy, and compression ratio.
+
+    The compression axis is laid out in log2 space (ratios are naturally
+    powers of two: 1x, 2x, 4x, 8x...), so equal bit-width steps occupy equal
+    horizontal space instead of bunching up at the low end. Point placement
+    is a pure function of each result's (compression_ratio, accuracy), so
+    the same benchmark results always render the same plot.
+    """
+    if not results:
+        return ""
+
+    log_ratios = [math.log2(max(r.compression_ratio, 1e-9)) for r in results]
+    lo, hi = min(log_ratios), max(log_ratios)
+    span = (hi - lo) or 1.0
+
+    grid = [[" "] * width for _ in range(height)]
+    positions = []
+    for i, (r, lx) in enumerate(zip(results, log_ratios)):
+        marker = _POINT_MARKERS[i % len(_POINT_MARKERS)]
+        col = round((lx - lo) / span * (width - 1))
+        row = round((1.0 - r.accuracy) * (height - 1))
+        col = min(max(col, 0), width - 1)
+        row = min(max(row, 0), height - 1)
+        grid[row][col] = marker
+        positions.append((marker, r))
+
     lines = []
-    for r in results:
-        bar_len = max(0, min(width, round(r.accuracy * width)))
-        bar = "#" * bar_len
+    for row_idx, row in enumerate(grid):
+        acc_tick = 1.0 - row_idx / (height - 1)
+        lines.append(f"{acc_tick:>5.2f} |{''.join(row)}")
+    lines.append(" " * 6 + "+" + "-" * width)
+    lines.append(" " * 6 + "compression ratio (log2 scale) -->")
+    lines.append("")
+    for marker, r in positions:
         lines.append(
-            f"{r.label:<14}|{bar:<{width}}| acc={r.accuracy:.3f} cost={r.cost_per_1k_tokens:.3f}"
+            f"  {marker} = {r.label:<14} acc={r.accuracy:.3f} "
+            f"compression={r.compression_ratio:.2f}x cost={r.cost_per_1k_tokens:.3f}"
         )
     return "\n".join(lines)

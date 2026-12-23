@@ -50,4 +50,6 @@ def test_bench_prints_a_table_and_curve_for_every_level(saved_model_path, capsys
     assert "INT4/tensor" in out
     assert "INT4/channel" in out
     assert "cost/1k tok" in out
-    assert "#" in out or "acc=" in out
+    assert "compression" in out
+    assert "compression ratio" in out
+    assert "A = fp32" in out
