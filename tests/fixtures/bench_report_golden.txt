@@ -1,0 +1,28 @@
+precision       accuracy   memory (KB)   compression   cost/1k tok
+------------------------------------------------------------------
+fp32              0.1250          3.05         1.00x        1.0000
+INT8/tensor       0.1354          1.16         2.64x        0.3785
+INT8/channel      0.1354          1.70         1.80x        0.5550
+INT4/tensor       0.1667          0.83         3.69x        0.2711
+INT4/channel      0.1771          1.37         2.23x        0.4476
+
+ 1.00 |                                                  
+ 0.91 |                                                  
+ 0.82 |                                                  
+ 0.73 |                                                  
+ 0.64 |                                                  
+ 0.55 |                                                  
+ 0.45 |                                                  
+ 0.36 |                                                  
+ 0.27 |                                                  
+ 0.18 |                              E                  D
+ 0.09 |A                     C             B             
+ 0.00 |                                                  
+      +--------------------------------------------------
+      compression ratio (log2 scale) -->
+
+  A = fp32           acc=0.125 compression=1.00x cost=1.000
+  B = INT8/tensor    acc=0.135 compression=2.64x cost=0.379
+  C = INT8/channel   acc=0.135 compression=1.80x cost=0.555
+  D = INT4/tensor    acc=0.167 compression=3.69x cost=0.271
+  E = INT4/channel   acc=0.177 compression=2.23x cost=0.448
